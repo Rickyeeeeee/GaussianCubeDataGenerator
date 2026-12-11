@@ -1,0 +1,4 @@
+# Half-duration, half-densification schedule; all timing is derived in FitConfig.
+FitConfig.grid_resolution = 16
+FitConfig.image_resolution = 128
+FitConfig.iterations = 15000

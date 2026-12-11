@@ -1,0 +1,13 @@
+# Smooth-case thresholds are fixed before comparing the two rasterizers.
+validation.device = 'cuda:0'
+validation.image_mae = 1e-4
+validation.image_max = 2e-3
+validation.gradient_cosine = 0.99
+validation.gradient_relative = 0.05
+
+render_gaussians.near_plane = 0.2
+render_gaussians.far_plane = 1e10
+render_gaussians.eps2d = 0.3
+render_gaussians.packed = True
+render_gaussians.tile_size = 16
+render_gaussians.reference_tile_support = True

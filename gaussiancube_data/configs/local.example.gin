@@ -1,0 +1,3 @@
+# Copy to configs/local.gin and choose output directories on your machine.
+validation.reference_path = 'outputs/reference/reference.pt'
+validation.output_dir = 'outputs/validation'

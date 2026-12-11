@@ -1,0 +1,4 @@
+prepare.shapenet_root = %SHAPENET_ROOT
+prepare.data_root = %DATA_ROOT
+prepare.count = 2
+prepare.seed = 42

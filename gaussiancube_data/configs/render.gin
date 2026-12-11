@@ -1,0 +1,2 @@
+render.render_device = 'AUTO'
+render.cpu_threads = 8
