@@ -18,3 +18,6 @@ gaussiancube_data = ["configs/*.gin"]
 
 [tool.setuptools]
 license-files = ["docs/licenses/*", "THIRD_PARTY_NOTICES.md"]
+
+[tool.setuptools.exclude-package-data]
+gaussiancube_data = ["configs/paths.local.gin", "configs/local.gin"]

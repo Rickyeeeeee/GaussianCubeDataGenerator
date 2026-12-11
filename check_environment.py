@@ -25,10 +25,17 @@ def main():
     blender = bindings.get("blender")
     if blender is None:
         try:
-            blender = gin.query_parameter("BLENDER")
+            blender = gin.query_parameter("%BLENDER")
         except ValueError:
             pass
     report = environment_provenance()
+    expected = {"torch": "2.1.2", "gsplat": "1.5.3", "numpy": "1.24.4", "POT": "0.9.3", "lapjv": "1.3.27"}
+    for package, version in expected.items():
+        actual = report["packages"][package]
+        if actual is None or actual.split("+")[0] != version:
+            raise ValueError("Runtime mismatch for %s: expected %s, got %s" % (package, version, actual))
+    if report["torch_cuda"] != "11.8":
+        raise ValueError("Baseline requires PyTorch's CUDA 11.8 runtime")
     # Probe the native solver in a child process: unsupported CPU instructions must fail visibly.
     subprocess.run([__import__("sys").executable, "-c",
                     "import lapjv,numpy as np; import ot; a,b,_=lapjv.lapjv(np.array([[0,1],[1,0]])); assert list(a)==[0,1]"], check=True)

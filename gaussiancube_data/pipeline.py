@@ -64,6 +64,8 @@ def execute_workers(workers, ids):
 
 
 class AssignmentWorkers(PilotWorkers):
+    resource_kind = "CPU worker"
+
     @staticmethod
     def environment(worker):
         environment = dict(os.environ, CUDA_VISIBLE_DEVICES="", OMP_NUM_THREADS="1")

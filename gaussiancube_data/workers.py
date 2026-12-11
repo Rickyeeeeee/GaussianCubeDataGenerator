@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PilotWorkers:
+    resource_kind = "GPU"
+
     def __init__(self, jobs, data_root):
         self.jobs = queue.Queue()
         for job in jobs:
@@ -65,10 +67,10 @@ class PilotWorkers:
                             if result:
                                 raise RuntimeError("Subprocess failed (%d): %s; log: %s" % (result, command, log_path))
                     if not self.stopped:
-                        print("Finished", job["scene_id"], "GPU", gpu, flush=True)
+                        print("Finished", job["scene_id"], self.resource_kind, gpu, flush=True)
             except (OSError, ValueError, RuntimeError) as error:
                 with self.mutex:
-                    failure = {"scene_id": job["scene_id"], "gpu": gpu, "error": str(error)}
+                    failure = {"scene_id": job["scene_id"], "gpu" if self.resource_kind == "GPU" else "cpu_worker": gpu, "error": str(error)}
                     self.failures.append(failure)
                     print(json.dumps(failure), flush=True)
             finally:

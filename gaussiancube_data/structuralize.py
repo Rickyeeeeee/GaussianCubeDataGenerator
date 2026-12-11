@@ -151,6 +151,8 @@ def structuralize(data_root, row, side):
         if fit_meta["count"] != len(raw["means"]):
             raise ValueError("Fit count mismatch")
         cube, mapping = assign_gaussians(raw, side, BOUNDS[row["category"]])
+        if not torch.isfinite(cube).all():
+            raise ValueError("Activated cube contains nonfinite values")
         atomic_torch_save(directory / (object_id + ".pt"), cube)
         atomic_torch_save(directory / (object_id + ".assignment.pt"), mapping)
         metadata = {"complete": True, "identity": identity, "inputs": inputs, "scene_id": row["scene_id"],
