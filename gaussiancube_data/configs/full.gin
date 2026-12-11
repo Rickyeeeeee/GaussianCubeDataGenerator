@@ -1,0 +1,10 @@
+generate.shapenet_root = %SHAPENET_ROOT
+generate.data_root = %DATA_ROOT
+generate.blender = %BLENDER
+generate.manifest_name = 'train'
+generate.categories = ['02958343', '03001627']
+generate.limit_per_category = None
+generate.grid_sizes = [16, 32]
+preprocess.data_root = %DATA_ROOT
+preprocess.manifest_name = 'train'
+preprocess.grid_sizes = [16, 32]
