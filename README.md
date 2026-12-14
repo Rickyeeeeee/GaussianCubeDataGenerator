@@ -40,8 +40,8 @@ NumPy is installed by the environment before building lapjv. Keep `--no-build-is
 Blender is already installed at the path below on this server. If it is missing, download and extract Blender 2.90.0 there:
 
 ```bash
-mkdir -p /home/ricky/.cache/gaussiancube-refined
-cd /home/ricky/.cache/gaussiancube-refined
+mkdir -p /home/ricky/program
+cd /home/ricky/program
 wget https://download.blender.org/release/Blender2.90/blender-2.90.0-linux64.tar.xz # For ShapeNet
 tar -xvf blender-2.90.0-linux64.tar.xz
 cd /home/ricky/repo/GaussianCubeDataGenerator
@@ -54,7 +54,7 @@ cd /home/ricky/repo/GaussianCubeDataGenerator
 ```gin
 SHAPENET_ROOT = '/project/ricky/ShapeNetCore'
 DATA_ROOT = '/project/ricky/gaussiancube-data-v2'
-BLENDER = '/home/ricky/.cache/gaussiancube-refined/blender-2.90.0-linux64/blender'
+BLENDER = '/home/ricky/program/blender-2.90.0-linux64/blender'
 ```
 
 ShapeNetCore v2 is already available. Extracted category directories and category ZIP archives are supported; selected archived objects are staged under the output root. The output root above is new. Keep old fitting-only output roots separate because the manifest format changed.
