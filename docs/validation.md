@@ -20,3 +20,7 @@ The first complete user pilot remains two cars and two chairs at both budgets: f
 ## Direct generation loop
 
 Generation now calls rendering, fitting, and structuralization directly, one scene and GPU per invocation. Blender inherits terminal output; errors stop the loop and gsplat loading enables verbose compilation. The refactor suite ran 34 tests: 29 passed and five CUDA cases were explicitly skipped because all GPUs were occupied. Direct-call order, scientific settings, visible Blender errors, failure propagation, and config-file diagnostics passed. Earlier GPU numerical evidence above predates this control-flow refactor; Gaussian math is unchanged.
+
+## GPU image cache and progress logging
+
+Fitting defaults to uint8 RGB and camera caching on the selected GPU, with CPU-image mode available via Gin. Tqdm reports validation/loading, resumed iteration counts, loss, splat count, LR, and peak GPU allocation; JSON event records remain. CPU tests verify all 256 quantized target values, camera data, RNG state, loss, and gradients survive packing. The CUDA continuation test now compares CPU-image and GPU-cache branches across opacity reset/densification and checks resumed progress counts. CUDA cases were not rerun while GPUs were occupied.

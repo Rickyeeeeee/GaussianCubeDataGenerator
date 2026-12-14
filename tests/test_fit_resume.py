@@ -1,6 +1,8 @@
 """CUDA fitting continuation, including camera order and topology-changing boundaries."""
 
 import json
+import contextlib
+import io
 import shutil
 import tempfile
 import unittest
@@ -38,10 +40,14 @@ class FitResumeTests(unittest.TestCase):
             atomic_json(scene / "transforms.json", transforms)
             metadata["file_hashes"]["transforms.json"] = file_hash(scene / "transforms.json")
             atomic_json(scene / "metadata.json", metadata)
-            fit(str(scene), str(root / "continuous"), seed=4, stop_after=250, compute_lpips=False)
+            fit(str(scene), str(root / "continuous"), seed=4, stop_after=250, compute_lpips=False, cache_images_on_gpu=False, show_progress=False)
             shutil.copytree(root / "continuous", root / "resumed")
-            fit(str(scene), str(root / "continuous"), seed=4, stop_after=276, compute_lpips=False)
-            fit(str(scene), str(root / "resumed"), seed=4, stop_after=276, compute_lpips=False)
+            fit(str(scene), str(root / "continuous"), seed=4, stop_after=276, compute_lpips=False, cache_images_on_gpu=False, show_progress=False)
+            terminal = io.StringIO()
+            with contextlib.redirect_stderr(terminal):
+                fit(str(scene), str(root / "resumed"), seed=4, stop_after=276, compute_lpips=False, cache_images_on_gpu=True)
+            self.assertIn("250/276", terminal.getvalue())
+            self.assertIn("276/276", terminal.getvalue())
             a = torch.load(root / "continuous/resume.pt", map_location="cpu", weights_only=True)
             b = torch.load(root / "resumed/resume.pt", map_location="cpu", weights_only=True)
             self.assertEqual(a["iteration"], b["iteration"])

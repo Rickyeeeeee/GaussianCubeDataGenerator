@@ -55,6 +55,19 @@ class FitConfig:
             raise ValueError("Checkpoint/log intervals must be positive")
 
 
+def cache_fitting_data(cameras, images, device):
+    """Pack already-quantized reference RGB as uint8; cache cameras alongside images."""
+    images = (images * 255).round().to(torch.uint8)
+    cameras = {key: value.to(device) if torch.is_tensor(value) else value for key, value in cameras.items()}
+    return cameras, images.to(device)
+
+
+def fitting_target(images, index, device):
+    """Return the same float32 target from CPU float images or a uint8 GPU cache."""
+    target = images[index:index + 1].to(device)
+    return target.float() / 255 if target.dtype == torch.uint8 else target
+
+
 def position_lr(iteration, config, extent):
     t = min(max(iteration / config.iterations, 0), 1)
     return extent * math.exp(math.log(config.means_lr) * (1 - t) + math.log(config.means_lr_final) * t)

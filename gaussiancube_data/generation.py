@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 import numpy as np
 import torch
 from PIL import Image
+from tqdm import tqdm
 
 from gaussiancube_data.cameras import load_transforms
 from gaussiancube_data.config import write_json
@@ -185,7 +186,7 @@ def prepare_manifest(shapenet_root, data_root, count=2, seed=42, dry_run=False,
     return resolve_rows(rows, shapenet_root, data_root)
 
 
-def validate_scene(path, resolution, views=150, expected_identity=None):
+def validate_scene(path, resolution, views=150, expected_identity=None, show_progress=False):
     path = Path(path)
     metadata = json.loads((path / "metadata.json").read_text())
     if not metadata.get("complete") or metadata["resolution"] != resolution:
@@ -198,7 +199,7 @@ def validate_scene(path, resolution, views=150, expected_identity=None):
     hashes = metadata["file_hashes"]
     if hashes.get("transforms.json") != file_hash(path / "transforms.json"):
         raise ValueError("Camera metadata checksum mismatch")
-    for frame in transforms["frames"]:
+    for frame in tqdm(transforms["frames"], desc="Validating %dpx views" % resolution, unit="view", disable=not show_progress):
         name = frame["file_path"]
         image_path = path / name
         if path.resolve() not in image_path.resolve().parents:
@@ -245,11 +246,11 @@ def downsample_scene(source, target, resolution=128):
     return metadata
 
 
-def load_fitting_scene(path, resolution):
-    metadata = validate_scene(path, resolution)
+def load_fitting_scene(path, resolution, show_progress=True):
+    metadata = validate_scene(path, resolution, show_progress=show_progress)
     cameras, paths = load_transforms(Path(path) / "transforms.json")
     images = []
-    for name in paths:
+    for name in tqdm(paths, desc="Loading %dpx images" % resolution, unit="view", disable=not show_progress):
         with Image.open(name) as image:
             rgba = np.asarray(image, dtype=np.float32) / 255
         rgb = rgba[..., :3] * rgba[..., 3:] + 1 - rgba[..., 3:]

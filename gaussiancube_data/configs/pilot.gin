@@ -8,3 +8,6 @@ generate.grid_sizes = [16, 32]
 preprocess.data_root = %DATA_ROOT
 preprocess.manifest_name = 'pilot'
 preprocess.grid_sizes = [16, 32]
+
+fit.cache_images_on_gpu = True
+fit.show_progress = True

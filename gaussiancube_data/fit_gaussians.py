@@ -8,9 +8,10 @@ from pathlib import Path
 import gin
 import torch
 from PIL import Image
+from tqdm import tqdm
 
 from gaussiancube_data.config import environment_provenance, parse_gin
-from gaussiancube_data.fitting import CameraCycle, FitConfig, build_optimizers, fitting_loss, initialize_gaussians, position_lr, reference_ssim
+from gaussiancube_data.fitting import CameraCycle, FitConfig, build_optimizers, fitting_loss, initialize_gaussians, position_lr, reference_ssim, cache_fitting_data, fitting_target
 from gaussiancube_data.gaussian_cube import activate_raw_gaussians, validate_gaussians
 from gaussiancube_data.gaussian_cube_strategy import GaussianCubeStrategy
 from gaussiancube_data.generation import atomic_json, file_hash, identity_hash, load_fitting_scene, scene_lock
@@ -49,7 +50,7 @@ def evaluate(params, cameras, images, directory, device, metric_model=None):
     for index in range(5):
         camera = {key: value[index:index + 1].to(device) if torch.is_tensor(value) else value for key, value in cameras.items()}
         rgb = render_gaussians(activate_raw_gaussians(params), camera)["rgb"].clamp(0, 1)
-        target = images[index:index + 1].to(device)
+        target = fitting_target(images, index, device)
         mse = (rgb - target).square().mean().clamp_min(1e-20)
         row = {"frame": index, "psnr": (-10 * mse.log10()).item(),
                "ssim": reference_ssim(rgb.permute(0, 3, 1, 2), target.permute(0, 3, 1, 2)).item()}
@@ -62,7 +63,7 @@ def evaluate(params, cameras, images, directory, device, metric_model=None):
 
 
 @gin.configurable("fit")
-def fit(scene_dir, output_dir, seed=42, device="cuda:0", stop_after=None, resume=True, compute_lpips=True, config=None):
+def fit(scene_dir, output_dir, seed=42, device="cuda:0", stop_after=None, resume=True, compute_lpips=True, config=None, cache_images_on_gpu=True, show_progress=True):
     config = FitConfig() if config is None else config
     device = torch.device(device)
     torch.cuda.set_device(device)
@@ -70,7 +71,7 @@ def fit(scene_dir, output_dir, seed=42, device="cuda:0", stop_after=None, resume
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     with scene_lock(output / ".fit.lock"):
-        cameras, images, extent, scene_meta = load_fitting_scene(scene_dir, config.image_resolution)
+        cameras, images, extent, scene_meta = load_fitting_scene(scene_dir, config.image_resolution, show_progress=show_progress)
         code_root = Path(__file__).resolve().parent
         code_files = [Path(__file__).resolve(), code_root / "fitting.py", code_root / "gaussian_cube_strategy.py",
                       code_root / "rendering.py", code_root / "gaussian_cube.py", code_root / "generation.py", code_root / "cameras.py"]
@@ -90,6 +91,15 @@ def fit(scene_dir, output_dir, seed=42, device="cuda:0", stop_after=None, resume
                     raise ValueError("Completed checkpoint checksum mismatch")
                 print("Already complete:", output, flush=True)
                 return existing
+        if cache_images_on_gpu:
+            cache_bytes = images.numel() + sum(value.numel() * value.element_size() for value in cameras.values() if torch.is_tensor(value))
+            print("Caching %d images and cameras on %s (%.1f MiB, uint8 RGB)" % (len(images), device, cache_bytes / 1024**2), flush=True)
+            free_bytes, _ = torch.cuda.mem_get_info(device)
+            if cache_bytes > free_bytes:
+                raise RuntimeError("Image cache exceeds free GPU memory; set fit.cache_images_on_gpu=False")
+            cameras, images = cache_fitting_data(cameras, images, device)
+        else:
+            print("Keeping images on CPU; transferring one view per fitting step", flush=True)
         torch.manual_seed(seed)
         torch.cuda.manual_seed(seed)
         params = initialize_gaussians(config.initial_count, seed, device)
@@ -102,7 +112,8 @@ def fit(scene_dir, output_dir, seed=42, device="cuda:0", stop_after=None, resume
             if not resume:
                 raise ValueError("A resumable run already exists; use another output directory")
             iteration = load_checkpoint(output / "resume.pt", params, optimizers, strategy, cycle, identity, device)
-        metadata = {"identity": identity, "inputs": inputs, "complete": False, "environment": environment_provenance()}
+        metadata = {"identity": identity, "inputs": inputs, "complete": False, "environment": environment_provenance(),
+                    "execution": {"cache_images_on_gpu": cache_images_on_gpu, "show_progress": show_progress}}
         atomic_json(metadata_path, metadata)
         (output / "config.gin").write_text(gin.operative_config_str())
         last = config.iterations if stop_after is None else min(stop_after, config.iterations)
@@ -118,32 +129,43 @@ def fit(scene_dir, output_dir, seed=42, device="cuda:0", stop_after=None, resume
             metadata["metric_weights"] = {str(path): file_hash(path) for path in metric_paths}
             atomic_json(metadata_path, metadata)
         started = time.monotonic()
-        with (output / "events.jsonl").open("a", buffering=1) as events:
-            for iteration in range(iteration + 1, last + 1):
+        first_iteration = iteration + 1
+        with (output / "events.jsonl").open("a", buffering=1) as events, tqdm(
+                range(first_iteration, last + 1), initial=iteration, total=last, unit="iter", dynamic_ncols=True,
+                desc="Fit n%d %s" % (config.grid_resolution, output.name), disable=not show_progress) as progress:
+            for iteration in progress:
                 for optimizer in optimizers.values():
                     optimizer.zero_grad(set_to_none=True)
                 optimizers["means"].param_groups[0]["lr"] = position_lr(iteration, config, extent)
                 camera_id = cycle.next()
                 camera = {key: value[camera_id:camera_id + 1].to(device) if torch.is_tensor(value) else value for key, value in cameras.items()}
                 result = render_gaussians(activate_raw_gaussians(params), camera)
-                loss = fitting_loss(result["rgb"], images[camera_id:camera_id + 1].to(device))
+                loss = fitting_loss(result["rgb"], fitting_target(images, camera_id, device))
                 if not torch.isfinite(loss):
                     raise RuntimeError("Nonfinite fitting loss at iteration %d" % iteration)
                 loss.backward()
                 # Reference evaluates/saves the current fit before topology changes.
                 if iteration in config.eval_iterations:
+                    progress.set_description("Evaluating n%d at %d" % (config.grid_resolution, iteration))
                     metrics = evaluate(params, cameras, images, output / "eval" / str(iteration), device, metric_model)
                     atomic_json(output / ("metrics_%d.json" % iteration), metrics)
+                    tqdm.write("Evaluation %d: %s" % (iteration, json.dumps(metrics["mean"])))
+                    progress.set_description("Fit n%d %s" % (config.grid_resolution, output.name))
                 event = strategy.step_post_backward(params, optimizers, result["info"], iteration,
                                                       config.image_resolution, config.image_resolution)
                 if iteration < config.iterations:
                     for optimizer in optimizers.values():
                         optimizer.step()
-                if event or iteration % config.log_interval == 0 or iteration == last:
+                if event or iteration % config.log_interval == 0 or iteration in (first_iteration, last):
                     record = {"iteration": iteration, "camera": camera_id, "loss": loss.item(), "count": len(params["means"]),
                               "position_lr": optimizers["means"].param_groups[0]["lr"], "elapsed_seconds": time.monotonic() - started, **event}
                     events.write(json.dumps(record, allow_nan=False) + "\n")
-                    print(json.dumps(record), flush=True)
+                    if show_progress:
+                        progress.set_postfix(loss="%.5f" % record["loss"], splats=record["count"],
+                                             lr="%.2e" % record["position_lr"],
+                                             gpu_mib="%.0f" % (torch.cuda.max_memory_allocated(device) / 1024**2))
+                    else:
+                        print(json.dumps(record), flush=True)
                 if iteration % config.checkpoint_interval == 0 or iteration == last:
                     save_checkpoint(output / "resume.pt", params, optimizers, strategy, cycle, iteration, identity, device)
         (output / "config.gin").write_text(gin.operative_config_str())

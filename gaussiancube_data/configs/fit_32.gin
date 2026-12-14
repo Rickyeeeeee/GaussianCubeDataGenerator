@@ -1,3 +1,6 @@
 FitConfig.grid_resolution = 32
 FitConfig.image_resolution = 512
 FitConfig.iterations = 30000
+
+fit.cache_images_on_gpu = True
+fit.show_progress = True

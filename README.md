@@ -95,6 +95,14 @@ Both budgets are fitted independently using the same 150 camera poses. Images 0â
 
 Generation is a direct loop in `gaussiancube_data/pipeline.py`: for each scene, call `render`, then `fit` and `structuralize` for each budget. Everything except Blender runs in the current Python process. Tracebacks, fitting progress, and gsplat compilation are visible in the terminal. Blender needs its own runtime and inherits terminal stdout/stderr. Each invocation selects one physical GPU; use separate invocations with disjoint shards for multiple GPUs. Structuralization runs immediately after each completed fit, with sequential assignment segments to bound RAM.
 
+## Fitting cache and logging
+
+The fitter caches all 150 RGB images as uint8 and camera tensors on the selected GPU, like SplatFormerDataGenerator. The image portion uses about 7 MiB at 128px or 113 MiB at 512px, plus cameras, model state, and rendering/metric memory. White-background compositing and reference color quantization happen before caching, preserving the fitting targets and camera sampling order.
+
+Tqdm shows image validation/loading and training progress, including iteration counts, speed/ETA, loss, splat count, position LR, and peak PyTorch GPU allocation. Resumed fits start the bar at the saved iteration. Evaluations print PSNR/SSIM/LPIPS when available. The existing `events.jsonl` still records loss and topology events.
+
+To use CPU images, append `--gin_param='fit.cache_images_on_gpu=False'` to generation. To use plain JSON terminal logging, append `--gin_param='fit.show_progress=False'`. These are execution options, saved in metadata separately from scientific fitting settings. Existing checkpoints from older fitter source revisions still follow the code-hash compatibility check.
+
 ## Stages, resume, and several servers
 
 Use `--stage render`, `fit`, or `structuralize` to run one stage. Fit and structuralization stages require the frozen manifest but do not require the original mesh assets. Structuralization needs no GPU flags. `--grid-sizes 16` selects one budget; it does not resize another budget's fits. Fitting image size, cap, and iteration count are derived together. Gin controls scientific settings; explicit CLI execution options override Gin and appear in saved configuration/provenance.

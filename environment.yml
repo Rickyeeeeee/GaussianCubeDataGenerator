@@ -21,3 +21,4 @@ dependencies:
       - torchvision==0.16.2+cu118
       - lpips==0.1.4
       - POT==0.9.3
+      - tqdm==4.70.1

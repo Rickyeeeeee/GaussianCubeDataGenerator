@@ -8,12 +8,34 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import torch
+import numpy as np
 
-from gaussiancube_data.fitting import CameraCycle, FitConfig, build_optimizers, initialize_gaussians, nearest_neighbor_scales, position_lr
+from gaussiancube_data.fitting import CameraCycle, FitConfig, build_optimizers, initialize_gaussians, nearest_neighbor_scales, position_lr, cache_fitting_data, fitting_target, fitting_loss
 from gaussiancube_data.gaussian_cube_strategy import GaussianCubeStrategy
 
 
 class FittingTests(unittest.TestCase):
+    def test_uint8_cache_preserves_targets_gradients_cameras_and_rng(self):
+        pixels = np.arange(256, dtype=np.uint8).reshape(1, 1, 256, 1).repeat(3, axis=-1)
+        images = torch.from_numpy(pixels.astype(np.float32) / 255)
+        cameras = {"camera_to_worlds": torch.eye(4)[None], "Ks": torch.eye(3)[None], "width": 256, "height": 1}
+        rng = torch.get_rng_state().clone()
+        cached_cameras, cached = cache_fitting_data(cameras, images, "cpu")
+        self.assertEqual(cached.dtype, torch.uint8)
+        torch.testing.assert_close(cached, torch.from_numpy(pixels), rtol=0, atol=0)
+        torch.testing.assert_close(torch.get_rng_state(), rng, rtol=0, atol=0)
+        for key in ("camera_to_worlds", "Ks"):
+            torch.testing.assert_close(cached_cameras[key], cameras[key], rtol=0, atol=0)
+        target = fitting_target(cached, 0, "cpu")
+        torch.testing.assert_close(target, images, rtol=0, atol=1e-7)
+        prediction = torch.full_like(images, .3, requires_grad=True)
+        a = fitting_loss(prediction, images)
+        gradient_a, = torch.autograd.grad(a, prediction)
+        b = fitting_loss(prediction, target)
+        gradient_b, = torch.autograd.grad(b, prediction)
+        torch.testing.assert_close(a, b, atol=1e-7, rtol=1e-6)
+        torch.testing.assert_close(gradient_a, gradient_b, atol=1e-7, rtol=1e-6)
+
     def test_paired_schedules(self):
         small, large = FitConfig(), FitConfig(grid_resolution=32)
         self.assertEqual((small.image_resolution, small.iterations, small.cap), (128, 15000, 4096))
