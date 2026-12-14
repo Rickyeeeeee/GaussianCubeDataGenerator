@@ -4,48 +4,87 @@ Standalone ShapeNet GaussianCube construction using Gin and stock gsplat. This r
 
 The pipeline renders views with Blender, fits capped Gaussians with gsplat, pads and assigns them to a grid, and exports activated cubes plus training-set statistics. It follows the released GaussianCube construction algorithm; SplatFormer's `gen_data` scripts provide the orchestration style.
 
-## Installation on another server
+## Setup on my server
 
-The supported baseline is Linux x86-64, Python 3.8.20, PyTorch 2.1.2+cu118, gsplat 1.5.3, and Blender 2.90.0. Verify GPU/CUDA compatibility before scheduling generation. The assignment solver's standard build requires AVX2; the environment check probes it in a subprocess.
+Run from the standalone repository and use the existing research environment:
+
+```bash
+cd /home/ricky/repo/GaussianCubeDataGenerator
+conda activate /home/ricky/miniconda3/envs/gaussiancube-refined
+python -m pip install --no-build-isolation --no-deps -e .
+
+export CUDA_HOME=/usr/local/cuda-11.8
+export CC=/usr/bin/gcc-11
+export CXX=/usr/bin/g++-11
+export MAX_JOBS=2
+export OMP_NUM_THREADS=1
+
+nvidia-smi
+export GEN_GPU=9  # Change to an available physical GPU.
+export CUDA_VISIBLE_DEVICES="$GEN_GPU"
+```
+
+The stack is Python 3.8.20, PyTorch 2.1.2+cu118, gsplat 1.5.3, and Blender 2.90.0. The existing environment already contains the generator dependencies. To recreate the environment on another machine:
 
 ```bash
 conda env create -f environment.yml
 conda activate gaussiancube-data
-# NumPy is already installed by the environment. lapjv must build against it.
 python -m pip install --no-build-isolation -r requirements.lock.txt
 python -m pip install --no-build-isolation --no-deps -e .
-cp configs/paths.example.gin configs/paths.local.gin
 ```
 
-Edit the three paths in `configs/paths.local.gin`: ShapeNetCore v2, a **new** dataset output root, and the Blender executable. Extracted category directories and category ZIP archives are supported. Only selected archived objects are staged; original assets are not modified. Do not reuse old GaussianCubeRefined fitting-output roots: portable manifests and scientific identities use a new format.
+NumPy is installed by the environment before building lapjv. Keep `--no-build-isolation`: lapjv's isolated build requests NumPy 2, incompatible with the pinned Python baseline. The solver's standard build requires AVX2, which the environment check probes.
 
-Install a CUDA toolkit matching PyTorch when gsplat needs JIT compilation. Export `CUDA_HOME`, `CC`, and `CXX` to valid paths on that server; these paths are not hard-coded by the generator. `MAX_JOBS=2` limits compiler parallelism. Blender is downloaded/installed separately; this project does not install Blender or change another research environment.
+### Blender for ShapeNet
+
+Blender is already installed at the path below on this server. If it is missing, download and extract Blender 2.90.0 there:
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python check_environment.py \
-    --gin_file=configs/paths.local.gin --warmup --lpips
+mkdir -p /home/ricky/.cache/gaussiancube-refined
+cd /home/ricky/.cache/gaussiancube-refined
+wget https://download.blender.org/release/Blender2.90/blender-2.90.0-linux64.tar.xz # For ShapeNet
+tar -xvf blender-2.90.0-linux64.tar.xz
+cd /home/ricky/repo/GaussianCubeDataGenerator
 ```
 
-The optional LPIPS check downloads/caches VGG weights if missing. Run it while network access is available. `--warmup` compiles/loads gsplat. GPU 0 is an example, not an allocation. The environment file deliberately leaves lapjv to the subsequent no-build-isolation command: its isolated build requires NumPy 2, incompatible with this Python baseline.
+### Paths
+
+`configs/paths.example.gin` contains my actual paths and is used directly by the commands below:
+
+```gin
+SHAPENET_ROOT = '/project/ricky/ShapeNetCore'
+DATA_ROOT = '/project/ricky/gaussiancube-data-v2'
+BLENDER = '/home/ricky/.cache/gaussiancube-refined/blender-2.90.0-linux64/blender'
+```
+
+ShapeNetCore v2 is already available. Extracted category directories and category ZIP archives are supported; selected archived objects are staged under the output root. The output root above is new. Keep old fitting-only output roots separate because the manifest format changed.
+
+Check Blender, dependencies, CUDA kernels, and LPIPS weights before starting:
+
+```bash
+python check_environment.py --gin_file=configs/paths.example.gin --warmup --lpips
+```
+
+The LPIPS check downloads/caches VGG weights if missing. `--warmup` compiles/loads gsplat.
 
 ## Pilot: one generation command, then preprocessing
 
 ```bash
 python gen_data_shapenet.py \
-    --gin_file=configs/paths.local.gin --gin_file=configs/pilot.gin --dry-run
+    --gin_file=configs/paths.example.gin --gin_file=configs/pilot.gin --dry-run
 
 python gen_data_shapenet.py \
-    --gin_file=configs/paths.local.gin --gin_file=configs/pilot.gin \
-    --gpu-ids 0 --stage all
+    --gin_file=configs/paths.example.gin --gin_file=configs/pilot.gin \
+    --gpu-ids "$GEN_GPU" --stage all
 
 python preprocess_shapenet.py \
-    --gin_file=configs/paths.local.gin --gin_file=configs/pilot.gin
+    --gin_file=configs/paths.example.gin --gin_file=configs/pilot.gin
 
 python preprocess_shapenet.py \
-    --gin_file=configs/paths.local.gin --gin_file=configs/pilot.gin --validate-only
+    --gin_file=configs/paths.example.gin --gin_file=configs/pilot.gin --validate-only
 ```
 
-Dry runs print the selected objects and commands without staging assets, writing dataset directories, or starting GPU jobs. The first actual generation freezes two cars and two chairs in `manifests/pilot.csv`; subsequent runs check and reuse membership. Changes to membership settings require a new manifest/output root. Category and `--limit-per-category` options apply to discovery, not to silently changing an existing manifest. `configs/full.gin` selects all discovered objects and names its manifest `train`; inspect and freeze the full reproduction protocol before using it.
+Dry runs print the selected objects and commands without staging assets, writing dataset directories, or starting GPU jobs. The first actual generation freezes two cars and two chairs in `manifests/pilot.csv`; subsequent runs check and reuse membership. Changes to membership settings require a new manifest/output root. Category and `--limit-per-category` options apply to discovery, not to silently changing an existing manifest. `configs/full.gin` selects all discovered objects and names its manifest `train`. After reviewing the pilot, use a separate full-data output root by passing `--data-root /project/ricky/gaussiancube-data-v2-full` to both generation and preprocessing commands. This keeps pilot statistics separate.
 
 | Grid | Images | Initial / maximum splats | Fitting iterations | Densify start / stop / interval | Reset interval |
 | --- | --- | --- | ---: | --- | ---: |
@@ -68,10 +107,10 @@ To divide work across servers, first share the same frozen manifest CSV and comp
 
 ```bash
 # Server A
-python gen_data_shapenet.py --gin_file=configs/paths.local.gin --gin_file=configs/pilot.gin \
+python gen_data_shapenet.py --gin_file=configs/paths.example.gin --gin_file=configs/pilot.gin \
     --gpu-ids 0 --shard-index 0 --num-shards 2
 # Server B
-python gen_data_shapenet.py --gin_file=configs/paths.local.gin --gin_file=configs/pilot.gin \
+python gen_data_shapenet.py --gin_file=configs/paths.example.gin --gin_file=configs/pilot.gin \
     --gpu-ids 0 --shard-index 1 --num-shards 2
 ```
 
@@ -101,16 +140,16 @@ Construction pads to `N³` using corner positions, tiny scales/opacities, zero S
 
 The parent can import `gaussiancube_data.preprocess.load_dataset(directory)` to validate artifacts after moving the dataset, then use its own training dataset loader. Percentile clipping, diffusion, and DDP remain in GaussianCubeRefined.
 
-## Validation and Git handoff
+## Validation and Git
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=1 python -m unittest discover -s tests -v
+OMP_NUM_THREADS=1 python -m unittest discover -s tests -v
 CUDA_VISIBLE_DEVICES='' OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-    python scripts/validate_structuralization.py --source-root=/path/to/GaussianCube
+    python scripts/validate_structuralization.py --source-root=/home/ricky/repo/GaussianCube
 ```
 
 The original checkout is needed only for independent comparison, never production generation. The comparison loads original computation definitions unchanged, avoiding visualization dependencies. It checks 16³, tied costs, and 32³. The CPU construction fixtures are synthetic, not evidence of full-duration reconstruction quality. The parent retains its original-rasterizer forward/gradient and fitting comparisons.
 
 The full user pilot and full-duration reconstruction acceptance remain pending. After software validation, run the commands above to produce four paired render sets, eight fits/cubes, and four statistics sets. Inspect native reconstruction previews and metrics before scaling. Full official-example comparisons use the parent's reference runbook; investigate differences above 0.3 dB PSNR, 0.01 SSIM, or 0.01 LPIPS.
 
-This implementation is prepared locally first. Before another server can clone it, create/provide a hosted remote, push these commits, and update the parent's submodule URL to that actual remote. No hosted repository is fabricated or published automatically. Commit generator changes first, then commit its new pinned gitlink in the parent; both worktrees should be clean.
+This is my research repository. Commit changes in the generator first, then update and commit the pinned `DataGenerator` revision in GaussianCubeRefined. Both working trees should be clean. The current submodule URL points to the local sibling repository; a hosted remote is only needed if I choose to clone it on another server.
