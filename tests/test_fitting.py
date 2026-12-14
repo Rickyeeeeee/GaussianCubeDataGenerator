@@ -40,7 +40,7 @@ class FittingTests(unittest.TestCase):
     def test_existing_fit_is_skipped_without_loading_inputs_or_cuda(self):
         from gaussiancube_data.fit_gaussians import fit
         with tempfile.TemporaryDirectory() as directory:
-            (Path(directory) / "splats.pt").touch()
+            [(Path(directory) / name).touch() for name in ("ckpt.pt", "point_cloud.ply", "val.json")]
             with patch("gaussiancube_data.fit_gaussians.load_fitting_scene", side_effect=AssertionError("loaded scene")), \
                     patch("torch.cuda.set_device", side_effect=AssertionError("used CUDA")):
                 self.assertIsNone(fit("/missing/scene", directory))

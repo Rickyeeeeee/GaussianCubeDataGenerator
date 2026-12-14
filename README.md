@@ -53,7 +53,7 @@ cd /home/ricky/repo/GaussianCubeDataGenerator
 
 ```gin
 SHAPENET_ROOT = '/project/ricky/ShapeNetCore'
-DATA_ROOT = '/project/ricky/gaussiancube-data-v2'
+DATA_ROOT = '/project/ricky/gaussiancube-data-v3'
 BLENDER = '/home/ricky/program/blender-2.90.0-linux64/blender'
 ```
 
@@ -84,7 +84,7 @@ python preprocess_shapenet.py \
     --gin_file=configs/paths.example.gin --gin_file=configs/pilot.gin --validate-only
 ```
 
-Dry runs print the selected objects and commands without staging assets, writing dataset directories, or starting GPU jobs. The first actual generation freezes two cars and two chairs in `manifests/pilot.csv`; subsequent runs check and reuse membership. Changes to membership settings require a new manifest/output root. Category and `--limit-per-category` options apply to discovery, not to silently changing an existing manifest. `configs/full.gin` selects all discovered objects and names its manifest `train`. After reviewing the pilot, use a separate full-data output root by passing `--data-root /project/ricky/gaussiancube-data-v2-full` to both generation and preprocessing commands. This keeps pilot statistics separate.
+Dry runs print the selected objects and commands without staging assets, writing dataset directories, or starting GPU jobs. The first actual generation freezes two cars and two chairs in `manifests/pilot.csv`; subsequent runs check and reuse membership. Changes to membership settings require a new manifest/output root. Category and `--limit-per-category` options apply to discovery, not to silently changing an existing manifest. `configs/full.gin` selects all discovered objects and names its manifest `train`. After reviewing the pilot, use a separate full-data output root by passing `--data-root /project/ricky/gaussiancube-data-v3-full` to both generation and preprocessing commands. This keeps pilot statistics separate.
 
 | Grid | Images | Initial / maximum splats | Fitting iterations | Densify start / stop / interval | Reset interval |
 | --- | --- | --- | ---: | --- | ---: |
@@ -99,17 +99,18 @@ Generation is a direct loop in `gaussiancube_data/pipeline.py`: for each scene, 
 
 The fitter caches all 150 RGB images as uint8 and camera tensors on the selected GPU, like SplatFormerDataGenerator. The image portion uses about 7 MiB at 128px or 113 MiB at 512px, plus cameras, model state, and rendering/metric memory. White-background compositing and reference color quantization happen before caching, preserving the fitting targets and camera sampling order.
 
-Tqdm shows image validation/loading and training progress, including iteration counts, speed/ETA, loss, splat count, position LR, and peak PyTorch GPU allocation. Resumed fits start the bar at the saved iteration. Evaluations print PSNR/SSIM/LPIPS when available. The existing `events.jsonl` still records loss and topology events.
+Tqdm shows image validation/loading and training progress, including iteration counts, speed/ETA, loss, splat count, position LR, and peak PyTorch GPU allocation. Interrupted fits restart from iteration zero. Evaluations print PSNR/SSIM/LPIPS when available. Loss and topology events are shown in the terminal.
 
 To use CPU images, append `--gin_param='fit.cache_images_on_gpu=False'` to generation. To use plain JSON terminal logging, append `--gin_param='fit.show_progress=False'`. These are execution options, saved in metadata separately from scientific fitting settings. Existing fit checkpoints are reused based on file existence.
 
-## Stages, resume, and several servers
+## Stages and several servers
 
-Use `--stage render`, `fit`, or `structuralize` to run one stage. Fit and structuralization stages require the frozen manifest but do not require the original mesh assets. Structuralization needs no GPU flags. `--grid-sizes 16` selects one budget; it does not resize another budget's fits. Fitting image size, cap, and iteration count are derived together. Gin controls scientific settings; explicit CLI execution options override Gin and appear in saved configuration/provenance.
+Use `--stage render`, `fit`, or `structuralize` to run one stage. Fit and structuralization stages require the frozen manifest but do not require the original mesh assets. Structuralization needs no GPU flags. `--grid-sizes 16` selects one budget; it does not resize another budget's fits. Fitting image size, cap, and iteration count are derived together. Gin controls scientific settings; explicit CLI execution options override Gin.
 
-Repeating generation resumes fits and skips validated completed artifacts. Checkpoints include Adam state, topology statistics, camera-cycle state, and RNG state. CUDA atomic reductions permit small numerical continuation differences. The fitter skips an existing `splats.pt` and resumes an existing `resume.pt` without comparing configurations or source hashes. Completed rendering identities exclude execution paths; copied datasets use new local roots without rewriting scientific metadata. Original fitting-only output formats are not automatically migrated.
+Rerun the command to skip fits that already have all three files. An interrupted fit restarts from the beginning; no optimizer checkpoint is saved. `--stop-after 10` is a diagnostic and writes no fit files. The first failure stops the loop and prints its traceback.
 
-For a short **diagnostic**, add `--stop-after 10`. This leaves incomplete fits and skips structuralization; preprocessing refuses to finalize them. Remove the option to resume to the full fitting duration. The first failure stops the loop and prints its traceback; errors are not caught and converted to failure records. Output is written directly to the terminal. Per-object locks protect concurrent writers. Use a different output root when you want to retain results from different fitting experiments.
+For completed fits, `val.json` records mean and per-view PSNR/SSIM/LPIPS, Gaussian count, fitting time, and peak GPU allocation. Disable LPIPS with `--gin_param=generate.compute_lpips=False`; in that case LPIPS is omitted from the evaluation.
+
 
 To divide work across servers, first share the same frozen manifest CSV and companion JSON, the same generator commit/configuration, and identical asset contents. Each server resolves its own local roots. Use disjoint shards:
 
@@ -131,8 +132,8 @@ DATA_ROOT/
   manifests/pilot.{csv,json}
   assets/SYNSET/OBJECT/                 # Selected archived assets only
   renders/{512,128}/SYNSET/OBJECT/      # RGBA views, transforms.json, metadata
-  fits/{car,chair}/n{16,32}/{128,512}/OBJECT/
-    splats.pt, resume.pt, metrics.json, metadata.json, config.gin
+  gsplat/{128,512}/SYNSET/OBJECT/
+    ckpt.pt, point_cloud.ply, val.json
   cubes/{car,chair}/n{16,32}/
     objects/OBJECT.pt
     objects/OBJECT.assignment.pt
@@ -158,6 +159,6 @@ CUDA_VISIBLE_DEVICES='' OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 
 The original checkout is needed only for independent comparison, never production generation. The comparison loads original computation definitions unchanged, avoiding visualization dependencies. It checks 16³, tied costs, and 32³. The CPU construction fixtures are synthetic, not evidence of full-duration reconstruction quality. The parent retains its original-rasterizer forward/gradient and fitting comparisons.
 
-The full user pilot and full-duration reconstruction acceptance remain pending. After software validation, run the commands above to produce four paired render sets, eight fits/cubes, and four statistics sets. Inspect native reconstruction previews and metrics before scaling. Full official-example comparisons use the parent's reference runbook; investigate differences above 0.3 dB PSNR, 0.01 SSIM, or 0.01 LPIPS.
+The full user pilot and full-duration reconstruction acceptance remain pending. After software validation, run the commands above to produce four paired render sets, eight fits/cubes, and four statistics sets. Inspect the PLY files and `val.json` metrics before scaling. Full official-example comparisons use the parent's reference runbook; investigate differences above 0.3 dB PSNR, 0.01 SSIM, or 0.01 LPIPS.
 
 This is my research repository. Commit changes in the generator first, then update and commit the pinned `DataGenerator` revision in GaussianCubeRefined. Both working trees should be clean. The current submodule URL points to the local sibling repository; a hosted remote is only needed if I choose to clone it on another server.

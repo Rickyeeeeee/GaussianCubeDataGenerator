@@ -23,10 +23,9 @@ def complete_fit(root, row, side=16, count=8):
     splats = {key: value.detach() for key, value in raw.items() if key != 'features_dc'}
     splats['sh0'] = raw['features_dc'].detach().unsqueeze(1)
     splats['shN'] = torch.empty(count, 0, 3)
-    torch.save({'splats': splats}, directory / 'splats.pt')
-    atomic_json(directory / 'metadata.json', {'complete': True, 'iteration': 15000 if side == 16 else 30000,
-                'inputs': {'config': {'grid_resolution': side}}, 'identity': row['scene_id'], 'count': count,
-                'splats_sha256': file_hash(directory / 'splats.pt')})
+    torch.save({'splats': splats, 'iteration': 15000 if side == 16 else 30000}, directory / 'ckpt.pt')
+    (directory / 'point_cloud.ply').touch()
+    atomic_json(directory / 'val.json', {'num_GS': count})
     return raw
 
 
@@ -102,9 +101,8 @@ class ConstructionTests(unittest.TestCase):
             row = prepare_manifest(root / 'raw', data, count=1, categories=['02958343'])[0]
             complete_fit(data, row)
             fit = fit_directory(data, row, 16)
-            metadata = json.loads((fit / 'metadata.json').read_text())
-            metadata['complete'] = False
-            atomic_json(fit / 'metadata.json', metadata)
+            self.assertEqual(fit, data / 'gsplat/128/02958343/a')
+            (fit / 'val.json').unlink()
             with self.assertRaisesRegex(ValueError, 'complete'):
                 structuralize(data, row, 16)
             with self.assertRaisesRegex(ValueError, 'incomplete'):

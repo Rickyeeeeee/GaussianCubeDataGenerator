@@ -32,7 +32,7 @@ def atomic_torch_save(path, value):
 
 def fit_directory(data_root, row, side):
     resolution = 128 if side == 16 else 512
-    return Path(data_root) / "fits" / row["category"] / ("n%d" % side) / str(resolution) / row["scene_id"].split("/")[1]
+    return Path(data_root) / "gsplat" / str(resolution) / row["scene_id"]
 
 
 def cube_directory(data_root, category, side):
@@ -123,18 +123,17 @@ def structuralize(data_root, row, side):
         raise ValueError("Unsupported category/grid")
     started = time.monotonic()
     fit = fit_directory(data_root, row, side)
-    fit_meta = json.loads((fit / "metadata.json").read_text())
-    config = fit_meta["inputs"]["config"]
+    if not all((fit / name).is_file() for name in ("ckpt.pt", "point_cloud.ply", "val.json")):
+        raise ValueError("Only complete fits may be structuralized")
+    checkpoint = torch.load(fit / "ckpt.pt", map_location="cpu", weights_only=True)
     expected_iterations = 15000 if side == 16 else 30000
-    if not fit_meta.get("complete") or config["grid_resolution"] != side or fit_meta["iteration"] != expected_iterations:
+    if checkpoint.get("iteration") != expected_iterations:
         raise ValueError("Only complete fits at the requested budget may be structuralized")
-    digest = file_hash(fit / "splats.pt")
-    if digest != fit_meta["splats_sha256"]:
-        raise ValueError("Source fit checksum mismatch")
+    digest = file_hash(fit / "ckpt.pt")
     directory = cube_directory(data_root, row["category"], side) / "objects"
     object_id = row["scene_id"].split("/")[1]
     directory.mkdir(parents=True, exist_ok=True)
-    inputs = {"source_fit_sha256": digest, "source_fit_identity": fit_meta["identity"], "side": side,
+    inputs = {"source_fit_sha256": digest, "side": side,
               "bound": BOUNDS[row["category"]], "assignment": ASSIGNMENT, "representation": REPRESENTATION,
               "implementation_sha256": file_hash(__file__),
               "packages": {key: value for key, value in environment_provenance()["packages"].items()
@@ -147,9 +146,7 @@ def structuralize(data_root, row, side):
             if previous["identity"] != identity:
                 raise ValueError("Structuralization implementation/configuration changed; use a new output root")
             return previous
-        raw = load_gsplat_checkpoint(fit / "splats.pt")
-        if fit_meta["count"] != len(raw["means"]):
-            raise ValueError("Fit count mismatch")
+        raw = load_gsplat_checkpoint(fit / "ckpt.pt")
         cube, mapping = assign_gaussians(raw, side, BOUNDS[row["category"]])
         if not torch.isfinite(cube).all():
             raise ValueError("Activated cube contains nonfinite values")
