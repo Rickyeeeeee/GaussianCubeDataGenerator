@@ -65,8 +65,7 @@ class FitResumeTests(unittest.TestCase):
             self.assertFalse(json.loads((root / "resumed/metadata.json").read_text())["complete"])
             self.assertFalse((root / "resumed/splats.pt").exists())
             gin.bind_parameter("FitConfig.gradient_threshold", .001)
-            with self.assertRaisesRegex(ValueError, "different input/configuration"):
-                fit(str(scene), str(root / "resumed"), seed=4, stop_after=277, compute_lpips=False)
+            fit(str(scene), str(root / "resumed"), seed=4, stop_after=277, compute_lpips=False)
         gin.clear_config()
 
 

@@ -3,6 +3,7 @@
 import copy
 import math
 import tempfile
+from unittest.mock import patch
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,6 +36,14 @@ class FittingTests(unittest.TestCase):
         gradient_b, = torch.autograd.grad(b, prediction)
         torch.testing.assert_close(a, b, atol=1e-7, rtol=1e-6)
         torch.testing.assert_close(gradient_a, gradient_b, atol=1e-7, rtol=1e-6)
+
+    def test_existing_fit_is_skipped_without_loading_inputs_or_cuda(self):
+        from gaussiancube_data.fit_gaussians import fit
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "splats.pt").touch()
+            with patch("gaussiancube_data.fit_gaussians.load_fitting_scene", side_effect=AssertionError("loaded scene")), \
+                    patch("torch.cuda.set_device", side_effect=AssertionError("used CUDA")):
+                self.assertIsNone(fit("/missing/scene", directory))
 
     def test_paired_schedules(self):
         small, large = FitConfig(), FitConfig(grid_resolution=32)

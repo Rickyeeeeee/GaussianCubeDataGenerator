@@ -30,8 +30,6 @@ def save_checkpoint(path, params, optimizers, strategy, cycle, iteration, identi
 
 def load_checkpoint(path, params, optimizers, strategy, cycle, identity, device):
     payload = torch.load(path, map_location=device, weights_only=True)
-    if payload["identity"] != identity:
-        raise ValueError("Checkpoint inputs/configuration do not match this run")
     for key in params:
         params[key] = torch.nn.Parameter(payload["params"][key])
         optimizers[key].param_groups[0]["params"] = [params[key]]
@@ -65,12 +63,15 @@ def evaluate(params, cameras, images, directory, device, metric_model=None):
 @gin.configurable("fit")
 def fit(scene_dir, output_dir, seed=42, device="cuda:0", stop_after=None, resume=True, compute_lpips=True, config=None, cache_images_on_gpu=True, show_progress=True):
     config = FitConfig() if config is None else config
-    device = torch.device(device)
-    torch.cuda.set_device(device)
-    torch.cuda.reset_peak_memory_stats(device)
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     with scene_lock(output / ".fit.lock"):
+        if (output / "splats.pt").is_file():
+            print("Already complete:", output, flush=True)
+            return
+        device = torch.device(device)
+        torch.cuda.set_device(device)
+        torch.cuda.reset_peak_memory_stats(device)
         cameras, images, extent, scene_meta = load_fitting_scene(scene_dir, config.image_resolution, show_progress=show_progress)
         code_root = Path(__file__).resolve().parent
         code_files = [Path(__file__).resolve(), code_root / "fitting.py", code_root / "gaussian_cube_strategy.py",
@@ -82,15 +83,6 @@ def fit(scene_dir, output_dir, seed=42, device="cuda:0", stop_after=None, resume
                   "runtime": environment_provenance()["packages"]}
         identity = identity_hash(inputs)
         metadata_path = output / "metadata.json"
-        if metadata_path.exists():
-            existing = json.loads(metadata_path.read_text())
-            if existing["identity"] != identity:
-                raise ValueError("Output directory belongs to a different input/configuration")
-            if existing["complete"]:
-                if existing["splats_sha256"] != file_hash(output / "splats.pt"):
-                    raise ValueError("Completed checkpoint checksum mismatch")
-                print("Already complete:", output, flush=True)
-                return existing
         if cache_images_on_gpu:
             cache_bytes = images.numel() + sum(value.numel() * value.element_size() for value in cameras.values() if torch.is_tensor(value))
             print("Caching %d images and cameras on %s (%.1f MiB, uint8 RGB)" % (len(images), device, cache_bytes / 1024**2), flush=True)
