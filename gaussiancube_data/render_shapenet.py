@@ -13,7 +13,7 @@ from gaussiancube_data.generation import atomic_json, downsample_scene, file_has
 
 
 @gin.configurable("render")
-def render(mesh_path, scene_id, data_root, blender, seed=42, render_device="AUTO", cpu_threads=8, dry_run=False):
+def render(mesh_path, scene_id, data_root, blender, seed=42, render_device="AUTO", cpu_threads=8, dry_run=False, gpu_id=None):
     parts = scene_id.split("/")
     if len(parts) != 2 or parts[0] not in ("02958343", "03001627") or parts[1] in (".", "..", ""):
         raise ValueError("Invalid scene_id")
@@ -38,16 +38,20 @@ def render(mesh_path, scene_id, data_root, blender, seed=42, render_device="AUTO
             validate_scene(native, 512, expected_identity=config["identity"])
         else:
             atomic_json(native / "request.json", config)
-            with (native / "blender.log").open("a") as log:
-                process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-                try:
-                    returncode = process.wait()
-                except BaseException:
-                    process.terminate()
-                    process.wait()
-                    raise
-                if returncode:
-                    raise subprocess.CalledProcessError(returncode, command)
+            environment = dict(os.environ)
+            if gpu_id is not None:
+                environment["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
+            print("Launching Blender:", " ".join(command), flush=True)
+            # Blender needs its own Python runtime; inherit stdout/stderr for visible errors.
+            process = subprocess.Popen(command, env=environment)
+            try:
+                returncode = process.wait()
+            except BaseException:
+                process.terminate()
+                process.wait()
+                raise
+            if returncode:
+                raise subprocess.CalledProcessError(returncode, command)
             validate_scene(native, 512, expected_identity=config["identity"])
         downsample_scene(native, Path(data_root) / "renders/128" / scene_id)
     return config

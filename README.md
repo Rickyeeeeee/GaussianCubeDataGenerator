@@ -93,7 +93,7 @@ Dry runs print the selected objects and commands without staging assets, writing
 
 Both budgets are fitted independently using the same 150 camera poses. Images 0–4 evaluate fitting; 5–149 train the fits. Native 512px RGBA views are reduced in premultiplied-alpha space for 128px. Rendering retains the GET3D-derived controls validated in GaussianCubeRefined: radius 1.2, 35mm/32mm camera, 0–60° orbit-X, uniform azimuth, Cycles/32 samples/denoising, and category extent 0.9/0.7. Local ShapeNet v2 is an explicit difference from upstream v1 instructions. The released view distribution differs from the paper's camera table.
 
-One scene runs per explicitly selected GPU, respecting `CUDA_VISIBLE_DEVICES`. No DDP is needed for independent object fitting. After GPU jobs finish, a separate CPU subprocess queue structuralizes successful fits, defaulting to one worker and sequential assignment segments to limit RAM. Increase `--cpu-workers` only after profiling. This initial scheduling is deliberately simple; CPU assignment does not overlap the GPU batch.
+Generation is a direct loop in `gaussiancube_data/pipeline.py`: for each scene, call `render`, then `fit` and `structuralize` for each budget. Everything except Blender runs in the current Python process. Tracebacks, fitting progress, and gsplat compilation are visible in the terminal. Blender needs its own runtime and inherits terminal stdout/stderr. Each invocation selects one physical GPU; use separate invocations with disjoint shards for multiple GPUs. Structuralization runs immediately after each completed fit, with sequential assignment segments to bound RAM.
 
 ## Stages, resume, and several servers
 
@@ -101,7 +101,7 @@ Use `--stage render`, `fit`, or `structuralize` to run one stage. Fit and struct
 
 Repeating generation resumes fits and skips validated completed artifacts. Checkpoints include Adam state, topology statistics, camera-cycle state, and RNG state. CUDA atomic reductions permit small numerical continuation differences. Fit configuration, runtime packages, and implementation changes invalidate fit identities. Completed rendering identities exclude execution paths; copied datasets use new local roots without rewriting scientific metadata. Original fitting-only output formats are not automatically migrated.
 
-For a short **diagnostic**, add `--stop-after 10`. This leaves incomplete fits and skips structuralization; preprocessing refuses to finalize them. Remove the option to resume to the full fitting duration. Failures continue to other objects, produce a nonzero command exit, and are recorded in `failures_MANIFEST_shardINDEX.json`; subprocess logs are under `logs/SYNSET/OBJECT/`. Interrupting the launcher stops child process groups. Per-object locks protect concurrent writers.
+For a short **diagnostic**, add `--stop-after 10`. This leaves incomplete fits and skips structuralization; preprocessing refuses to finalize them. Remove the option to resume to the full fitting duration. The first failure stops the loop and prints its traceback; errors are not caught and converted to failure records. Output is written directly to the terminal. Per-object locks protect concurrent writers. Changed fitting implementation hashes reject older incomplete checkpoints; keep those outputs and use a new output root rather than overwriting them.
 
 To divide work across servers, first share the same frozen manifest CSV and companion JSON, the same generator commit/configuration, and identical asset contents. Each server resolves its own local roots. Use disjoint shards:
 

@@ -1,8 +1,6 @@
-"""Compatibility entrypoint for the standalone generator."""
+"""Legacy generation entrypoint."""
 
-from gaussiancube_data.generate_pilot import *
-
+from gaussiancube_data.cli import generate_main
 
 if __name__ == "__main__":
-    parse_gin(__doc__)
-    raise SystemExit(1 if generate() else 0)
+    generate_main()

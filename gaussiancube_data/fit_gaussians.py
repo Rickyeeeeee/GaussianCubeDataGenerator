@@ -62,8 +62,8 @@ def evaluate(params, cameras, images, directory, device, metric_model=None):
 
 
 @gin.configurable("fit")
-def fit(scene_dir, output_dir, seed=42, device="cuda:0", stop_after=None, resume=True, compute_lpips=True):
-    config = FitConfig()
+def fit(scene_dir, output_dir, seed=42, device="cuda:0", stop_after=None, resume=True, compute_lpips=True, config=None):
+    config = FitConfig() if config is None else config
     device = torch.device(device)
     torch.cuda.set_device(device)
     torch.cuda.reset_peak_memory_stats(device)

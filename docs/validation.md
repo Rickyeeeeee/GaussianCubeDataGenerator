@@ -16,3 +16,7 @@ The integrated parent also passes its 24 CPU/CUDA tests, seven original-rasteriz
 Detailed generated evidence is ignored under `outputs/`. Original-rasterizer rendering/fitting parity remains checked by the parent repository's independent comparison scripts. Large artifacts, original environments, and original sources are not runtime dependencies of generation.
 
 The first complete user pilot remains two cars and two chairs at both budgets: four paired render sets, eight completed fits, eight cubes, and four statistics sets. Inspect native reconstruction previews and complete the full-duration reference comparison before scaling to the full corpus. Numerical fixture parity does not establish paper-level reconstruction or generation quality.
+
+## Direct generation loop
+
+Generation now calls rendering, fitting, and structuralization directly, one scene and GPU per invocation. Blender inherits terminal output; errors stop the loop and gsplat loading enables verbose compilation. The refactor suite ran 34 tests: 29 passed and five CUDA cases were explicitly skipped because all GPUs were occupied. Direct-call order, scientific settings, visible Blender errors, failure propagation, and config-file diagnostics passed. Earlier GPU numerical evidence above predates this control-flow refactor; Gaussian math is unchanged.

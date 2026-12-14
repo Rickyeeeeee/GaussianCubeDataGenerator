@@ -12,7 +12,6 @@ import numpy as np
 import torch
 from PIL import Image
 
-from gaussiancube_data.generate_pilot import PilotWorkers, scene_commands
 from gaussiancube_data.cameras import load_transforms
 from gaussiancube_data.generation import (atomic_json, downsample_scene, file_hash, load_fitting_scene, material_dependencies,
                               prepare_manifest, read_manifest, stable_seed, validate_scene)
@@ -75,32 +74,37 @@ class GenerationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "identity changed"):
                 prepare_manifest(source, root / "data")
 
-    def test_failed_worker_continues_other_objects(self):
-        with tempfile.TemporaryDirectory() as directory:
-            jobs = [{"scene_id": "03001627/fails", "commands": [[sys.executable, "-c", "raise SystemExit(2)"]]},
-                    {"scene_id": "03001627/works", "commands": [[sys.executable, "-c", "print('ok')"]]}]
-            workers = PilotWorkers(jobs, directory)
-            workers.run(0)
-            self.assertEqual(len(workers.failures), 1)
-            self.assertEqual(workers.failures[0]["scene_id"], "03001627/fails")
-            self.assertIn("ok", (Path(directory) / "logs/03001627/works/stage_0.log").read_text())
-
-    def test_material_failure_and_paired_fit_commands(self):
+    def test_material_failure_and_stable_seeds(self):
         with tempfile.TemporaryDirectory() as directory:
             mesh = Path(directory) / "model.obj"
             mesh.write_text("mtllib absent.mtl\n")
             with self.assertRaises(FileNotFoundError):
                 material_dependencies(mesh)
-        row = {"scene_id": "03001627/example", "category": "chair", "mesh_path": "/example.obj", "seed": "42"}
-        commands = scene_commands(row, "/data", "/blender", "all", 8, "AUTO", None, True)
-        self.assertEqual(len(commands), 3)
-        self.assertTrue(any("fit_16.gin" in arg for arg in commands[1]))
-        self.assertTrue(any("renders/128" in arg for arg in commands[1]))
-        self.assertTrue(any("fit_32.gin" in arg for arg in commands[2]))
-        self.assertTrue(any("renders/512" in arg for arg in commands[2]))
         self.assertEqual(stable_seed("a"), stable_seed("a"))
         self.assertNotEqual(stable_seed("a"), stable_seed("b"))
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BlenderOutputTests(unittest.TestCase):
+    def test_blender_failure_is_visible_and_propagates(self):
+        from unittest.mock import patch, Mock
+        import subprocess
+        from gaussiancube_data.render_shapenet import render
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            mesh = root / 'a/models/model_normalized.obj'
+            mesh.parent.mkdir(parents=True)
+            mesh.write_text('v 0 0 0\n')
+            blender = root / 'blender'
+            blender.write_bytes(b'fixture')
+            child = Mock()
+            child.wait.return_value = 2
+            with patch('gaussiancube_data.render_shapenet.subprocess.Popen', return_value=child) as launch:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    render(mesh, '03001627/a', root / 'data', blender, gpu_id=6)
+                self.assertNotIn('stdout', launch.call_args.kwargs)
+                self.assertNotIn('stderr', launch.call_args.kwargs)
+                self.assertEqual(launch.call_args.kwargs['env']['CUDA_VISIBLE_DEVICES'], '6')

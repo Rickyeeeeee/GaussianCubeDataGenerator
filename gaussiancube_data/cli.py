@@ -27,12 +27,18 @@ def parse(description, command):
         parser.add_argument("--limit-per-category", type=int)
         parser.add_argument("--shard-index", type=int)
         parser.add_argument("--num-shards", type=int)
-        parser.add_argument("--cpu-workers", type=int)
         parser.add_argument("--stop-after", type=int)
     else:
         parser.add_argument("--validate-only", action="store_true")
     args = parser.parse_args()
-    gin.parse_config_files_and_bindings(args.gin_file, args.gin_param, skip_unknown=False)
+    # Resolve CLI files before Gin tries its package-resource fallback for missing paths.
+    config_files = []
+    for filename in args.gin_file:
+        path = Path(filename).expanduser().resolve()
+        if not path.is_file():
+            parser.error("Gin config file does not exist: " + filename)
+        config_files.append(str(path))
+    gin.parse_config_files_and_bindings(config_files, args.gin_param, skip_unknown=False)
     prefix = "generate" if command == "generate" else "preprocess"
     for key, value in vars(args).items():
         if key not in ("gin_file", "gin_param", "validate_only") and value is not None:
@@ -43,7 +49,7 @@ def parse(description, command):
 
 def generate_main():
     parse("Render, fit, and construct ShapeNet GaussianCubes", "generate")
-    raise SystemExit(1 if generate() else 0)
+    generate()
 
 
 def preprocess_main():

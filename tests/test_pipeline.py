@@ -14,7 +14,9 @@ from pathlib import Path
 import gin
 
 from gaussiancube_data.generation import prepare_manifest
-from gaussiancube_data.pipeline import generate, gpu_jobs
+from gaussiancube_data.pipeline import generate
+from unittest.mock import patch
+from types import SimpleNamespace
 
 
 class PipelineTests(unittest.TestCase):
@@ -35,27 +37,47 @@ class PipelineTests(unittest.TestCase):
                 with contextlib.redirect_stdout(stream):
                     generate(str(root / 'raw'), str(root / 'data'), '/blender', dry_run=True, shard_index=index, num_shards=2)
                 outputs.append(json.loads(stream.getvalue()))
-            first = {job['scene_id'] for job in outputs[0]['gpu_jobs']}
-            second = {job['scene_id'] for job in outputs[1]['gpu_jobs']}
+            first = set(outputs[0]['scene_ids'])
+            second = set(outputs[1]['scene_ids'])
             self.assertFalse(first & second)
             self.assertEqual(len(first | second), 4)
-            self.assertEqual(sum(len(output['cpu_jobs']) for output in outputs), 4)
             self.assertFalse((root / 'data').exists())
             prepare_manifest(root / 'raw', root / 'data')
             with self.assertRaisesRegex(ValueError, 'different membership'):
                 prepare_manifest(root / 'raw', root / 'data', count=3)
 
-    def test_cli_scientific_bindings_reach_child_fit(self):
+    def test_direct_stage_order_config_and_gpu_mapping(self):
         gin.bind_parameter('FitConfig.gradient_threshold', .001)
-        gin.bind_parameter('render_gaussians.reference_tile_support', True)
-        row = {'scene_id': '03001627/a', 'category': 'chair', 'seed': '42'}
-        jobs = gpu_jobs([row], '/data', None, 'fit', [16, 32], 1, 'AUTO', 10, False)
-        for command in jobs[0]['commands']:
-            self.assertTrue(any('FitConfig.gradient_threshold=0.001' in argument for argument in command))
-            self.assertTrue(any('render_gaussians.reference_tile_support=True' in argument for argument in command))
-        gin.bind_parameter('FitConfig.iterations', 10)
-        with self.assertRaisesRegex(ValueError, 'derived'):
-            gpu_jobs([row], '/data', None, 'fit', [16], 1, 'AUTO', None, False)
+        row = {'scene_id': '03001627/a', 'category': 'chair', 'seed': '42', 'mesh_path': '/mesh.obj'}
+        calls = []
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, CUDA_VISIBLE_DEVICES='6,9'), \
+                patch('gaussiancube_data.pipeline.prepare_manifest', return_value=[row]), \
+                patch('gaussiancube_data.pipeline.torch.cuda.set_device'), \
+                patch.dict(sys.modules, {'gsplat.cuda._backend': SimpleNamespace(_C=object())}), \
+                patch('gaussiancube_data.pipeline.render', side_effect=lambda *a, **kw: calls.append('render')), \
+                patch('gaussiancube_data.pipeline.fit') as fit_mock, \
+                patch('gaussiancube_data.pipeline.structuralize', side_effect=lambda root, row, side: calls.append(('cube', side))):
+            fit_mock.side_effect = lambda *a, **kw: calls.append(('fit', kw['config'].grid_resolution, kw['device'], kw['config'].gradient_threshold))
+            generate('/raw', temporary, '/blender', gpu_ids=[9])
+        self.assertEqual(calls, ['render', ('fit', 16, 'cuda:1', .001), ('cube', 16),
+                                 ('fit', 32, 'cuda:1', .001), ('cube', 32)])
+
+    def test_fit_failure_propagates_and_stops_remaining_work(self):
+        rows = [{'scene_id': '03001627/' + name, 'category': 'chair', 'seed': '42', 'mesh_path': '/mesh.obj'} for name in ('a','b')]
+        failure = RuntimeError('visible fitting failure')
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, CUDA_VISIBLE_DEVICES='6'), \
+                patch('gaussiancube_data.pipeline.prepare_manifest', return_value=rows), \
+                patch('gaussiancube_data.pipeline.torch.cuda.set_device'), \
+                patch.dict(sys.modules, {'gsplat.cuda._backend': SimpleNamespace(_C=object())}), \
+                patch('gaussiancube_data.pipeline.render') as render_mock, \
+                patch('gaussiancube_data.pipeline.fit', side_effect=failure) as fit_mock, \
+                patch('gaussiancube_data.pipeline.structuralize') as cube_mock:
+            with self.assertRaises(RuntimeError) as raised:
+                generate('/raw', temporary, '/blender', gpu_ids=[6])
+            self.assertIn('visible fitting failure', str(raised.exception))
+            self.assertEqual(render_mock.call_count, 1)
+            self.assertEqual(fit_mock.call_count, 1)
+            cube_mock.assert_not_called()
 
     def test_fit_only_reuses_manifest_without_source_assets(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -67,10 +89,19 @@ class PipelineTests(unittest.TestCase):
             shutil.rmtree(root / 'raw')
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(generate(str(root / 'raw'), str(root / 'data'), stage='fit', dry_run=True,
-                                          limit_per_category=1, categories=['03001627']), [])
+                                          limit_per_category=1, categories=['03001627']), None)
 
 
 class CliTests(unittest.TestCase):
+    def test_missing_config_reports_filename_instead_of_gin_resource_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            script = Path(__file__).resolve().parents[1] / 'gen_data_shapenet.py'
+            result = subprocess.run([sys.executable, str(script), '--gin_file=configs/missing.gin', '--dry-run'],
+                                    cwd=temporary, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('Gin config file does not exist: configs/missing.gin', result.stderr)
+            self.assertNotIn('TypeError', result.stderr)
+
     def test_config_cli_precedence_from_unrelated_working_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -88,5 +119,5 @@ class CliTests(unittest.TestCase):
             env.pop('PYTHONPATH', None)
             result = subprocess.run(command, cwd=root, env=env, text=True, capture_output=True, check=True)
             output = json.loads(result.stdout)
-            self.assertEqual(output['gpu_jobs'][0]['scene_id'], '03001627/a')
+            self.assertEqual(output['scene_ids'][0], '03001627/a')
             self.assertFalse((root / 'data').exists())
